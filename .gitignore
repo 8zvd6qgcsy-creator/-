@@ -1,0 +1,11 @@
+*.o
+course_system
+extsort
+data_100k.bin
+sorted_100k.bin
+sorted_100k.csv
+extsort_tmp/
+.vscode/
+.DS_Store
+test_*.bin
+test_*_sorted.bin
