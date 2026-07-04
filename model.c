@@ -53,6 +53,7 @@ static const int COURSE_COUNT = 12;  /* 课程总数 */
 
 /* 打印单条记录：固定列宽格式化输出，各字段对齐 */
 void print_record(const CourseRecord *r) {
+    if (!r) { printf("(null record)\n"); return; }       /* 空指针防护 */
     printf("%-14s %-6s %-22s %-10s %-22s %4.1f %-8s %-11s %3d\n",
            r->student_id,    /* 学号，左对齐14列 */
            r->name,          /* 姓名，左对齐6列 */
@@ -68,6 +69,10 @@ void print_record(const CourseRecord *r) {
 /* 生成复合主键：将学号和课程编号用下划线连接
  * 格式如 "202401011234_CS300101" */
 void make_key(const char *sid, const char *cid, char *key_buf, int buf_size) {
+    if (!sid || !cid || !key_buf || buf_size <= 0) {     /* 参数校验 */
+        if (key_buf && buf_size > 0) key_buf[0] = '\0';
+        return;
+    }
     snprintf(key_buf, buf_size, "%s_%s", sid, cid);
 }
 
@@ -82,13 +87,19 @@ static void shuffle(int *arr, int n) {
 /* 生成指定数量的随机选课记录
  * 使用预定义的姓名池、学院、课程列表随机组合 */
 CourseRecord* generate_records(int count, int *out_count) {
-    if (count <= 0) { *out_count = 0; return NULL; }  /* 无效数量，返回空 */
+    if (out_count) *out_count = 0;                          /* 初始化输出 */
+    if (count <= 0) return NULL;                           /* 无效数量，返回空 */
 
     /* 分配四个索引数组，用于随机选取姓氏、名字、学院、课程 */
     int *ln_idx  = malloc(count * sizeof(int));   /* 姓氏索引数组 */
     int *fn_idx  = malloc(count * sizeof(int));   /* 名字用字索引数组 */
     int *col_idx = malloc(count * sizeof(int));   /* 学院索引数组 */
     int *crs_idx = malloc(count * sizeof(int));   /* 课程索引数组 */
+    /* 任一分配失败即清理并返回 NULL */
+    if (!ln_idx || !fn_idx || !col_idx || !crs_idx) {
+        free(ln_idx); free(fn_idx); free(col_idx); free(crs_idx);
+        return NULL;
+    }
 
     /* 先用循环取模均匀填充，确保每种都被用到 */
     for (int i = 0; i < count; i++) {
@@ -107,14 +118,25 @@ CourseRecord* generate_records(int count, int *out_count) {
 
     /* 分配记录数组 */
     CourseRecord *records = malloc(count * sizeof(CourseRecord));
+    if (!records) {                                       /* 分配失败，清理并返回 */
+        free(ln_idx); free(fn_idx); free(col_idx); free(crs_idx);
+        return NULL;
+    }
     for (int i = 0; i < count; i++) {
         CourseRecord *r = &records[i];  /* 指向当前要填充的记录 */
 
         /* 生成学号：年份(2020-2024) + 学院码(2位) + 班号(2位) + 序号(4位) */
         int year   = 2020 + rand() % 5;                /* 入学年份 2020~2024 */
         int col_no = col_idx[i] + 1;                   /* 学院编号 1~7 */
-        snprintf(r->student_id, 13, "%d%02d%02d%04d",
-                 year, col_no, rand() % 5 + 1, i + 1000);  /* 拼成12位学号 */
+        int seq_no = i % 10000;                        /* 序号 0~9999，固定4位避免溢出 */
+        {
+            char tmp[32];
+            int len = snprintf(tmp, sizeof(tmp), "%04d%02d%02d%04d",
+                     year, col_no, rand() % 5 + 1, seq_no);  /* 拼成12位学号 */
+            if (len > 12) len = 12;                    /* 防御性截断 */
+            memcpy(r->student_id, tmp, (size_t)len);
+            r->student_id[len] = '\0';
+        }
 
         /* 生成姓名：随机姓氏 + 随机名字用字 */
         snprintf(r->name, 32, "%s%s",
@@ -138,12 +160,24 @@ CourseRecord* generate_records(int count, int *out_count) {
         /* 生成学期：年份 + 学期号，格式 YYYY-0N */
         int sem_year  = 2020 + rand() % 6;   /* 学期年份 2020~2025 */
         int sem_term  = (rand() % 2) + 1;    /* 学期号：1=春季，2=秋季 */
-        snprintf(r->semester, 8, "%d-0%d", sem_year, sem_term);
+        {
+            char tmp[16];
+            int len = snprintf(tmp, sizeof(tmp), "%04d-0%d", sem_year, sem_term);
+            if (len > 7) len = 7;
+            memcpy(r->semester, tmp, (size_t)len);
+            r->semester[len] = '\0';
+        }
 
         /* 生成选课日期：春季学期在 2-4 月，秋季在 9-11 月 */
         int month = (sem_term == 1) ? (rand() % 3 + 2) : (rand() % 3 + 9);
         int day   = rand() % 28 + 1;         /* 日期 1~28 */
-        snprintf(r->enroll_date, 11, "%d-%02d-%02d", sem_year, month, day);
+        {
+            char tmp[16];
+            int len = snprintf(tmp, sizeof(tmp), "%04d-%02d-%02d", sem_year, month, day);
+            if (len > 10) len = 10;
+            memcpy(r->enroll_date, tmp, (size_t)len);
+            r->enroll_date[len] = '\0';
+        }
 
         /* 随机生成成绩：0~100 */
         r->score = rand() % 101;
@@ -151,6 +185,6 @@ CourseRecord* generate_records(int count, int *out_count) {
 
     /* 释放临时索引数组 */
     free(ln_idx); free(fn_idx); free(col_idx); free(crs_idx);
-    *out_count = count;   /* 输出实际生成数量 */
+    if (out_count) *out_count = count;   /* 输出实际生成数量 */
     return records;       /* 返回记录数组指针 */
 }

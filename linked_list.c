@@ -10,7 +10,9 @@
 /* 创建新节点：分配内存并拷贝记录数据，前后指针初始化为 NULL */
 static DListNode* new_node(const CourseRecord *rec) {
     DListNode *n = malloc(sizeof(DListNode));  /* 分配节点内存 */
-    n->data = *rec;                             /* 拷贝记录数据（结构体赋值） */
+    if (!n) return NULL;                        /* 分配失败返回 NULL */
+    if (rec) n->data = *rec;                    /* 拷贝记录数据（结构体赋值） */
+    else memset(&n->data, 0, sizeof(n->data));  /* 无数据则清零 */
     n->prev = n->next = NULL;                   /* 前后指针初始化为空 */
     return n;
 }
@@ -19,6 +21,7 @@ static DListNode* new_node(const CourseRecord *rec) {
  * fuzzy=1：使用 strstr 做子串模糊匹配
  * fuzzy=0：使用 strcmp 做精确比较 */
 static int match_name(const char *target, const char *pattern, int fuzzy) {
+    if (!target || !pattern) return 0;         /* NULL 防护：不匹配 */
     if (fuzzy) return strstr(target, pattern) != NULL;  /* 模糊：pattern 是否为 target 的子串 */
     return strcmp(target, pattern) == 0;                  /* 精确：两字符串完全相等 */
 }
@@ -26,8 +29,13 @@ static int match_name(const char *target, const char *pattern, int fuzzy) {
 /* 创建空链表：初始化头尾哨兵节点，它们互相指向对方 */
 DLinkedList* list_create(void) {
     DLinkedList *list = malloc(sizeof(DLinkedList));    /* 分配链表结构体 */
+    if (!list) return NULL;                              /* 分配失败 */
     list->head = new_node(&(CourseRecord){0});           /* 创建哨兵头节点（数据全零） */
     list->tail = new_node(&(CourseRecord){0});           /* 创建哨兵尾节点（数据全零） */
+    if (!list->head || !list->tail) {                    /* 哨兵创建失败：清理 */
+        free(list->head); free(list->tail); free(list);
+        return NULL;
+    }
     list->head->next = list->tail;                       /* 头节点后继指向尾节点 */
     list->tail->prev = list->head;                       /* 尾节点前驱指向头节点 */
     list->size = 0;                                      /* 初始大小为 0 */
@@ -36,7 +44,9 @@ DLinkedList* list_create(void) {
 
 /* 头插法插入：新节点放在 head 和第一个数据节点之间，O(1) */
 int list_insert(DLinkedList *list, const CourseRecord *rec) {
+    if (!list || !rec) return 0;                         /* 参数校验 */
     DListNode *node = new_node(rec);        /* 创建新节点 */
+    if (!node) return 0;                    /* 分配失败 */
     node->next = list->head->next;          /* 新节点后继 → 原第一个数据节点 */
     node->prev = list->head;                /* 新节点前驱 → 哨兵头 */
     list->head->next->prev = node;          /* 原第一个数据节点的前驱 → 新节点 */
@@ -47,6 +57,7 @@ int list_insert(DLinkedList *list, const CourseRecord *rec) {
 
 /* 根据学号和课程编号遍历查找并删除节点 */
 int list_delete(DLinkedList *list, const char *sid, const char *cid) {
+    if (!list || !sid || !cid) return 0;     /* 参数校验 */
     DListNode *cur = list->head->next;      /* 从第一个数据节点开始 */
     while (cur != list->tail) {             /* 遍历直到哨兵尾 */
         if (strcmp(cur->data.student_id, sid) == 0 &&     /* 学号匹配 */
@@ -64,6 +75,7 @@ int list_delete(DLinkedList *list, const char *sid, const char *cid) {
 
 /* 根据学号和课程编号精确查找，返回节点指针 */
 DListNode* list_find_by_id(DLinkedList *list, const char *sid, const char *cid) {
+    if (!list || !sid || !cid) return NULL;  /* 参数校验 */
     DListNode *cur = list->head->next;      /* 从第一个数据节点开始 */
     while (cur != list->tail) {             /* 遍历 */
         if (strcmp(cur->data.student_id, sid) == 0 &&     /* 学号匹配 */
@@ -77,9 +89,12 @@ DListNode* list_find_by_id(DLinkedList *list, const char *sid, const char *cid) 
 /* 按姓名查找：遍历链表，收集匹配的记录指针 */
 int list_find_by_name(DLinkedList *list, const char *name, int fuzzy,
                        CourseRecord ***out, int *out_count) {
-    *out_count = 0;                         /* 初始化计数 */
+    if (out_count) *out_count = 0;          /* 初始化计数 */
+    if (out) *out = NULL;
+    if (!list || !name || !out || !out_count) return 0;  /* 参数校验 */
     int cap = list->size > 0 ? list->size : 16;  /* 预估容量 */
     CourseRecord **result = malloc(cap * sizeof(CourseRecord*));  /* 分配结果数组 */
+    if (!result) return 0;                  /* 分配失败 */
     DListNode *cur = list->head->next;
     while (cur != list->tail) {
         if (match_name(cur->data.name, name, fuzzy))      /* 姓名匹配 */
@@ -93,9 +108,12 @@ int list_find_by_name(DLinkedList *list, const char *name, int fuzzy,
 /* 按课程名称查找：逻辑与按姓名查找类似 */
 int list_find_by_course(DLinkedList *list, const char *course, int fuzzy,
                          CourseRecord ***out, int *out_count) {
-    *out_count = 0;
+    if (out_count) *out_count = 0;
+    if (out) *out = NULL;
+    if (!list || !course || !out || !out_count) return 0;
     int cap = list->size > 0 ? list->size : 16;
     CourseRecord **result = malloc(cap * sizeof(CourseRecord*));
+    if (!result) return 0;
     DListNode *cur = list->head->next;
     while (cur != list->tail) {
         if (match_name(cur->data.course_name, course, fuzzy)) /* 课程名匹配 */
@@ -109,9 +127,12 @@ int list_find_by_course(DLinkedList *list, const char *course, int fuzzy,
 /* 按学院精确查找 */
 int list_find_by_college(DLinkedList *list, const char *college,
                           CourseRecord ***out, int *out_count) {
-    *out_count = 0;
+    if (out_count) *out_count = 0;
+    if (out) *out = NULL;
+    if (!list || !college || !out || !out_count) return 0;
     int cap = list->size > 0 ? list->size : 16;
     CourseRecord **result = malloc(cap * sizeof(CourseRecord*));
+    if (!result) return 0;
     DListNode *cur = list->head->next;
     while (cur != list->tail) {
         if (strcmp(cur->data.college, college) == 0)       /* 学院精确匹配 */
@@ -131,9 +152,12 @@ int list_update(DLinkedList *list, const char *sid, const char *cid, int score) 
 
 /* 遍历：收集所有数据节点的记录指针 */
 int list_traverse(DLinkedList *list, CourseRecord ***out, int *out_count) {
-    *out_count = list->size;                /* 输出数量 = 链表大小 */
-    if (list->size == 0) { *out = NULL; return 0; }  /* 空链表直接返回 */
+    if (out_count) *out_count = 0;
+    if (out) *out = NULL;
+    if (!list || !out || !out_count) return 0;   /* 参数校验 */
+    if (list->size == 0) return 0;            /* 空链表直接返回 */
     CourseRecord **result = malloc(list->size * sizeof(CourseRecord*));
+    if (!result) return 0;                    /* 分配失败 */
     DListNode *cur = list->head->next;
     int i = 0;
     while (cur != list->tail) {
@@ -141,13 +165,14 @@ int list_traverse(DLinkedList *list, CourseRecord ***out, int *out_count) {
         cur = cur->next;
     }
     *out = result;
-    return list->size;
+    *out_count = i;
+    return i;
 }
 
 /* 冒泡排序：对链表节点按成绩排序（交换数据内容，不改变链表结构）
  * desc=1 降序，desc=0 升序；成绩相同时按学号升序排列 */
 void list_sort(DLinkedList *list, int desc) {
-    if (list->size < 2) return;              /* 少于 2 个节点无需排序 */
+    if (!list || list->size < 2) return;              /* 少于 2 个节点无需排序 */
     /* 外层循环：每轮确定一个"极值"节点的位置 */
     for (DListNode *i = list->head->next; i != list->tail; i = i->next) {
         DListNode *extreme = i;              /* 记录当前轮次中极值节点 */
@@ -177,6 +202,7 @@ void list_sort(DLinkedList *list, int desc) {
 
 /* 销毁链表：释放所有节点（包括哨兵）和链表结构体 */
 void list_destroy(DLinkedList *list) {
+    if (!list) return;                       /* NULL 防护 */
     DListNode *cur = list->head;             /* 从头节点开始 */
     while (cur) {
         DListNode *next = cur->next;         /* 保存下一个节点 */

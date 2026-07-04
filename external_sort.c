@@ -68,7 +68,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <dirent.h>             /* opendir, readdir, closedir */
 #include <sys/stat.h>           /* mkdir */
+#include <unistd.h>             /* rmdir */
 
 /* ── 内部常量 ─────────────────────────────────────────── */
 #define TEMP_DIR        "extsort_tmp"   /* 临时文件目录 */
@@ -161,8 +163,11 @@ static void quicksort_records(CourseRecord *arr, int low, int high, long long *c
 /* ── 小根堆操作（K路归并核心） ──────────────────────── */
 
 static MinHeap* heap_create(int capacity) {
+    if (capacity <= 0) return NULL;
     MinHeap *heap = malloc(sizeof(MinHeap));
-    heap->data = malloc((capacity + 1) * sizeof(HeapNode)); /* data[0] 哨兵位 */
+    if (!heap) return NULL;
+    heap->data = malloc((size_t)(capacity + 1) * sizeof(HeapNode)); /* data[0] 哨兵位 */
+    if (!heap->data) { free(heap); return NULL; }
     heap->size = 0;
     heap->capacity = capacity;
     return heap;
@@ -180,11 +185,12 @@ static int heap_empty(const MinHeap *heap) {
 }
 
 /* 堆上浮 */
-static void heap_sift_up(MinHeap *heap, int idx) {
+static void heap_sift_up(MinHeap *heap, int idx, long long *comparisons) {
     HeapNode tmp = heap->data[idx];
     int parent;
     while (idx > 1) {
         parent = idx / 2;
+        (*comparisons)++;
         if (cmp_student_id(tmp.record.student_id,
                            heap->data[parent].record.student_id) >= 0)
             break;
@@ -219,7 +225,7 @@ static void heap_sift_down(MinHeap *heap, int idx, long long *comparisons) {
 static void heap_push(MinHeap *heap, HeapNode node, long long *comparisons) {
     if (heap->size >= heap->capacity) return;
     heap->data[++heap->size] = node;
-    heap_sift_up(heap, heap->size);
+    heap_sift_up(heap, heap->size, comparisons);
 }
 
 static HeapNode heap_pop(MinHeap *heap, long long *comparisons) {
@@ -278,15 +284,24 @@ static int ensure_temp_dir(void) {
     return 0;
 }
 
-/* 删除临时文件目录及其中的所有文件 */
+/* 删除临时文件目录及其中的所有文件
+ * 使用 POSIX 目录操作替代 system()，避免命令注入风险 */
 void cleanup_temp_dir(void) {
-    char cmd[256];
-#ifdef _WIN32
-    snprintf(cmd, sizeof(cmd), "rmdir /s /q %s 2>nul", TEMP_DIR);
-#else
-    snprintf(cmd, sizeof(cmd), "rm -rf %s 2>/dev/null", TEMP_DIR);
-#endif
-    system(cmd);
+    DIR *dir = opendir(TEMP_DIR);
+    if (!dir) return;  /* 目录不存在则无需清理 */
+
+    struct dirent *entry;
+    char path[512];
+    while ((entry = readdir(dir)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 ||
+            strcmp(entry->d_name, "..") == 0) continue;
+        snprintf(path, sizeof(path), TEMP_DIR "/%s", entry->d_name);
+        if (remove(path) != 0) {
+            /* 删除失败时忽略，继续尝试后续文件 */
+        }
+    }
+    closedir(dir);
+    rmdir(TEMP_DIR);
 }
 
 int generate_initial_runs(const char *input_file, SortStats *stats) {
@@ -366,9 +381,13 @@ int generate_initial_runs(const char *input_file, SortStats *stats) {
 /* 单次 K路归并：将 K 个有序输入文件合并为 1 个有序输出文件 */
 int kway_merge_pass(const char **input_files, int K,
                            const char *output_file, SortStats *stats) {
+    if (K <= 0 || !input_files || !output_file || !stats) return -1;
+
     /* 打开所有输入文件 */
-    FILE **fin = malloc(K * sizeof(FILE *));
-    int *exhausted = calloc(K, sizeof(int));     /* 标记哪些文件已读完 */
+    FILE **fin = malloc((size_t)K * sizeof(FILE *));
+    if (!fin) return -1;
+    int *exhausted = calloc((size_t)K, sizeof(int));     /* 标记哪些文件已读完 */
+    if (!exhausted) { free(fin); return -1; }
     int open_count = 0;
 
     for (int i = 0; i < K; i++) {
@@ -390,11 +409,25 @@ int kway_merge_pass(const char **input_files, int K,
     }
 
     /* 输出缓冲区 */
-    CourseRecord *out_buf = malloc(OUTPUT_BUF_SIZE * sizeof(CourseRecord));
+    CourseRecord *out_buf = malloc((size_t)OUTPUT_BUF_SIZE * sizeof(CourseRecord));
+    if (!out_buf) {
+        for (int i = 0; i < K; i++) if (fin[i]) fclose(fin[i]);
+        fclose(fout);
+        free(fin); free(exhausted);
+        fprintf(stderr, "错误: 输出缓冲区分配失败\n");
+        return -1;
+    }
     int out_pos = 0;
 
     /* 初始化小根堆 */
     MinHeap *heap = heap_create(K);
+    if (!heap) {
+        for (int i = 0; i < K; i++) if (fin[i]) fclose(fin[i]);
+        fclose(fout);
+        free(out_buf); free(fin); free(exhausted);
+        fprintf(stderr, "错误: 堆创建失败\n");
+        return -1;
+    }
     int records_in_pass = 0;
 
     /* 从每个输入文件读取第一条记录，插入堆中 */
@@ -503,13 +536,26 @@ static int merge_phase(int num_runs, const char *output_file, SortStats *stats) 
             if (group_k > K_WAY) group_k = K_WAY;
 
             /* 收集本组的输入文件名 */
-            const char **input_files = malloc(group_k * sizeof(char *));
-            char **file_names = malloc(group_k * sizeof(char *));
+            const char **input_files = malloc((size_t)group_k * sizeof(char *));
+            char **file_names = malloc((size_t)group_k * sizeof(char *));
+            if (!input_files || !file_names) {
+                fprintf(stderr, "错误: 内存分配失败\n");
+                free(input_files); free(file_names);
+                return -1;
+            }
+            int alloc_ok = 1;
             for (int k = 0; k < group_k; k++) {
                 file_names[k] = malloc(128);
+                if (!file_names[k]) { alloc_ok = 0; break; }
                 temp_filename(file_names[k], 128, pass_num - 1, run_idx);
                 input_files[k] = file_names[k];
                 run_idx++;
+            }
+            if (!alloc_ok) {
+                fprintf(stderr, "错误: 文件名分配失败\n");
+                for (int k = 0; k < group_k; k++) free(file_names[k]);
+                free(file_names); free(input_files);
+                return -1;
             }
 
             /* 输出文件名 */

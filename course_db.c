@@ -33,7 +33,9 @@ static int l_get_size(void *db) { return ((DLinkedList*)db)->size; }
 /* 创建链表版本的 CourseDB：分配 CourseDB，设置函数指针 */
 CourseDB* coursedb_create_list(void) {
     CourseDB *cdb = malloc(sizeof(CourseDB));       /* 分配 CourseDB 结构体 */
+    if (!cdb) return NULL;                          /* 分配失败 */
     cdb->db   = list_create();                      /* 创建底层链表 */
+    if (!cdb->db) { free(cdb); return NULL; }       /* 创建失败：清理 */
     cdb->type = DB_TYPE_LIST;                       /* 设置类型标识 */
     cdb->insert        = l_insert;                  /* 绑定插入函数 */
     cdb->delete        = l_delete;                  /* 绑定删除函数 */
@@ -70,7 +72,9 @@ static int a_get_size(void *db) { return ((AVLTree*)db)->size; }
 /* 创建 AVL 树版本的 CourseDB */
 CourseDB* coursedb_create_avl(void) {
     CourseDB *cdb = malloc(sizeof(CourseDB));
+    if (!cdb) return NULL;
     cdb->db   = avl_create();                      /* 创建底层 AVL 树 */
+    if (!cdb->db) { free(cdb); return NULL; }
     cdb->type = DB_TYPE_AVL;
     cdb->insert        = a_insert;
     cdb->delete        = a_delete;
@@ -107,7 +111,9 @@ static int h_get_size(void *db) { return ((HashMap*)db)->size; }
 /* 创建哈希表版本的 CourseDB */
 CourseDB* coursedb_create_hash(int capacity) {
     CourseDB *cdb = malloc(sizeof(CourseDB));
+    if (!cdb) return NULL;
     cdb->db   = hashmap_create(capacity);          /* 创建底层哈希表 */
+    if (!cdb->db) { free(cdb); return NULL; }
     cdb->type = DB_TYPE_HASH;
     cdb->insert        = h_insert;
     cdb->delete        = h_delete;

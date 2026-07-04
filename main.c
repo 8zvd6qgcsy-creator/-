@@ -23,17 +23,46 @@ static void clear_input(void) {
 }
 
 /* 读取一个整数值，并在 [min, max] 范围内校验
- * 输入不合法时提示重新输入 */
+ * 输入不合法时提示重新输入
+ * 遇到 EOF（如非交互模式输入结束）时退出程序，避免死循环 */
 static int read_int(const char *prompt, int min, int max) {
     int val;
     while (1) {                                    /* 循环直到输入有效 */
         printf("%s", prompt);                      /* 显示提示语 */
-        if (scanf("%d", &val) == 1 && val >= min && val <= max) {  /* 成功读入一个整数且在范围内 */
+        fflush(stdout);
+        int ret = scanf("%d", &val);
+        if (ret == EOF) {                          /* 输入结束，优雅退出 */
+            printf("\n[输入结束] 检测到 EOF，正在退出...\n");
+            exit(0);
+        }
+        if (ret == 1 && val >= min && val <= max) {  /* 成功读入一个整数且在范围内 */
             clear_input();                         /* 清空缓冲区 */
             return val;                            /* 返回有效值 */
         }
         clear_input();                             /* 输入无效，清空缓冲区 */
         printf("输入无效，请重新输入 (%d-%d)。\n", min, max);
+    }
+}
+
+/* 读取一个浮点数值，并在 [min, max] 范围内校验
+ * 输入不合法时提示重新输入
+ * 遇到 EOF 时退出程序 */
+static float read_float(const char *prompt, float min, float max) {
+    float val;
+    while (1) {
+        printf("%s", prompt);
+        fflush(stdout);
+        int ret = scanf("%f", &val);
+        if (ret == EOF) {
+            printf("\n[输入结束] 检测到 EOF，正在退出...\n");
+            exit(0);
+        }
+        if (ret == 1 && val >= min && val <= max) {
+            clear_input();
+            return val;
+        }
+        clear_input();
+        printf("输入无效，请重新输入 (%.1f-%.1f)。\n", min, max);
     }
 }
 
@@ -79,7 +108,7 @@ static void do_insert(CourseDB *db) {
     read_str("学院: ", r.college, 64);
     read_str("课程编号(8位): ", r.course_id, 9);
     read_str("课程名称: ", r.course_name, 64);
-    printf("学分: "); scanf("%f", &r.credit); clear_input();      /* 读取浮点数 */
+    r.credit = read_float("学分(0-10): ", 0.0f, 10.0f);            /* 读取浮点数 */
     read_str("学期(YYYY-0N): ", r.semester, 8);
     read_str("选课日期(YYYY-MM-DD): ", r.enroll_date, 11);
     r.score = read_int("成绩(0-100): ", 0, 100);                    /* 带校验读取成绩 */
@@ -144,9 +173,7 @@ static void do_find_by_name(CourseDB *db) {
 static void do_find_by_course(CourseDB *db) {
     char course[64];
     read_str("课程名称(支持模糊): ", course, 64);
-    int fuzzy = 1;                                           /* 默认模糊 */
-    printf("模糊匹配？(1=是/0=否): ");
-    scanf("%d", &fuzzy); clear_input();
+    int fuzzy = read_int("模糊匹配？(1=是/0=否): ", 0, 1);    /* 0/1 选择 */
     CourseRecord **result = NULL;
     int cnt = 0;
     db->find_by_course(db->db, course, fuzzy, &result, &cnt);
@@ -160,12 +187,11 @@ static void do_filter(CourseDB *db) {
     memset(&fc, 0, sizeof(fc));                              /* 清零筛选条件 */
     read_str("课程名称(空=不限): ", fc.course_name, 64);
     if (fc.course_name[0]) {                                 /* 若输入了课程名 */
-        printf("模糊匹配？(1=是/0=否): ");
-        scanf("%d", &fc.course_fuzzy); clear_input();
+        fc.course_fuzzy = read_int("模糊匹配？(1=是/0=否): ", 0, 1);
     }
     read_str("学期(空=不限): ", fc.semester, 8);
-    printf("成绩区间(格式 min max, -1 -1=不限): ");
-    scanf("%d %d", &fc.score_min, &fc.score_max); clear_input();
+    fc.score_min = read_int("成绩下限(-1=不限): ", -1, 100);
+    fc.score_max = read_int("成绩上限(-1=不限): ", -1, 100);
     read_str("学院(空=不限): ", fc.college, 64);
 
     int cnt = 0;
@@ -174,9 +200,7 @@ static void do_filter(CourseDB *db) {
 
     /* 如果有结果，询问是否导出到文件 */
     if (cnt > 0) {
-        printf("导出到文件？(1=是/0=否): ");
-        int exp;
-        scanf("%d", &exp); clear_input();
+        int exp = read_int("导出到文件？(1=是/0=否): ", 0, 1);
         if (exp) {
             char fname[128];
             read_str("文件名: ", fname, 128);
@@ -211,8 +235,7 @@ static void do_sort(CourseDB *db) {
     for (int i = 0; i < key_cnt; i++) {
         printf("第%d个关键字: 0=成绩 1=学号 2=学分 3=选课日期\n", i+1);
         keys[i].field = read_int("字段: ", 0, 3);             /* 选择排序字段 */
-        printf("降序？(1=是/0=否): ");
-        scanf("%d", &keys[i].desc); clear_input();            /* 选择升降序 */
+        keys[i].desc = read_int("降序？(1=是/0=否): ", 0, 1);  /* 选择升降序 */
         keys[i].priority = i;                                 /* 优先级按输入顺序 */
     }
     sort_records(all, n, keys, key_cnt);                      /* 执行多关键字排序 */
@@ -288,10 +311,9 @@ int main(void) {
 
         switch (ch) {
             case 0:  /* 退出程序 */
-                printf("是否保存数据后再退出？(1=是/0=否): ");
-                int save;
-                scanf("%d", &save); clear_input();
-                if (save) save_to_csv("data.csv", db);  /* 用户选择保存 */
+                if (read_int("退出前保存数据？(1=是/0=否): ", 0, 1)) {
+                    save_to_csv("data.csv", db);          /* 用户选择保存 */
+                }
                 running = 0;                             /* 退出循环 */
                 break;
             case 1:  do_insert(db); break;               /* 插入记录 */

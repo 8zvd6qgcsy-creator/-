@@ -24,7 +24,13 @@ static int read_int(const char *prompt, int min_val, int max_val) {
     int value;
     while (1) {
         printf("%s", prompt);
-        if (scanf("%d", &value) == 1) {
+        fflush(stdout);
+        int ret = scanf("%d", &value);
+        if (ret == EOF) {                       /* 输入结束，优雅退出 */
+            printf("\n[输入结束] 检测到 EOF，正在退出...\n");
+            exit(0);
+        }
+        if (ret == 1) {
             if (value >= min_val && value <= max_val) {
                 return value;
             }
@@ -32,7 +38,9 @@ static int read_int(const char *prompt, int min_val, int max_val) {
         } else {
             printf("  [!] 输入格式错误，请输入整数\n");
             /* 清除错误输入 */
-            while (getchar() != '\n');
+            int c;
+            while ((c = getchar()) != '\n' && c != EOF);
+            if (c == EOF) { exit(0); }          /* EOF 则退出 */
         }
     }
 }
@@ -92,7 +100,12 @@ int main(void) {
         print_header();
         print_menu();
 
-        if (scanf("%d", &choice) != 1) {
+        int ret = scanf("%d", &choice);
+        if (ret == EOF) {                       /* 输入结束 */
+            printf("\n[输入结束] 检测到 EOF，正在退出...\n");
+            break;
+        }
+        if (ret != 1) {
             clear_input();
             continue;
         }
