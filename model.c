@@ -89,6 +89,12 @@ CourseRecord* generate_records(int count, int *out_count) {
     int *fn_idx  = malloc(count * sizeof(int));   /* 名字用字索引数组 */
     int *col_idx = malloc(count * sizeof(int));   /* 学院索引数组 */
     int *crs_idx = malloc(count * sizeof(int));   /* 课程索引数组 */
+    CourseRecord *records = malloc(count * sizeof(CourseRecord));
+    if (!ln_idx || !fn_idx || !col_idx || !crs_idx || !records) {
+        free(ln_idx); free(fn_idx); free(col_idx); free(crs_idx); free(records);
+        *out_count = 0;
+        return NULL;
+    }
 
     /* 先用循环取模均匀填充，确保每种都被用到 */
     for (int i = 0; i < count; i++) {
@@ -105,16 +111,14 @@ CourseRecord* generate_records(int count, int *out_count) {
         crs_idx[i] = (crs_idx[i] + rand() % COURSE_COUNT) % COURSE_COUNT;  /* 随机偏移 */
     }
 
-    /* 分配记录数组 */
-    CourseRecord *records = malloc(count * sizeof(CourseRecord));
     for (int i = 0; i < count; i++) {
         CourseRecord *r = &records[i];  /* 指向当前要填充的记录 */
 
-        /* 生成学号：年份(2020-2024) + 学院码(2位) + 班号(2位) + 序号(4位) */
+        /* 生成学号：年份(4位) + 学院码(2位) + 班号(1位) + 序号(5位) = 12位（支持 10 万不碰撞） */
         int year   = 2020 + rand() % 5;                /* 入学年份 2020~2024 */
         int col_no = col_idx[i] + 1;                   /* 学院编号 1~7 */
-        snprintf(r->student_id, 13, "%d%02d%02d%04d",
-                 year, col_no, rand() % 5 + 1, i + 1000);  /* 拼成12位学号 */
+        snprintf(r->student_id, 13, "%d%02d%01d%05d",
+                 year, col_no, rand() % 5 + 1, i % 100000);
 
         /* 生成姓名：随机姓氏 + 随机名字用字 */
         snprintf(r->name, 32, "%s%s",

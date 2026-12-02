@@ -52,7 +52,7 @@ void stat_score_distribution(CourseDB *db);
 
 /* 批量删除选课日期早于 cutoff_date 的过期记录
  * 参数 cutoff_date: 截止日期，格式 "YYYY-MM-DD"
- * 删除前会要求用户确认 */
+ * 返回实际删除的记录条数（纯业务逻辑，确认提示由调用方负责） */
 int batch_delete_expired(CourseDB *db, const char *cutoff_date);
 
 #endif  /* SERVICE_H */

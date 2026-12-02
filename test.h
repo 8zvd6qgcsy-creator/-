@@ -12,7 +12,7 @@
 void run_performance_test(int data_count);
 
 /* 功能测试用例：验证增删改查等核心功能的正确性
- * 包含 13 个测试用例（TC01-TC13） */
-void run_functional_tests(void);
+ * 返回 0 表示全部通过，非 0 表示失败用例数 */
+int run_functional_tests(void);
 
 #endif  /* TEST_H */

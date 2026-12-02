@@ -37,9 +37,12 @@ static int match(const char *target, const char *pattern, int fuzzy) {
 /* 扩容重新哈希：容量翻倍，将所有节点重新分配到新桶数组 */
 static void rehash(HashMap *map) {
     int old_cap = map->capacity;              /* 保存旧容量 */
+    int new_cap = old_cap * 2;                /* 容量翻倍 */
+    HashNode **new_buckets = calloc(new_cap, sizeof(HashNode*));
+    if (!new_buckets) return;                 /* 分配失败时保留原表结构不损坏 */
     HashNode **old_buckets = map->buckets;    /* 保存旧桶数组 */
-    map->capacity = old_cap * 2;              /* 容量翻倍 */
-    map->buckets = calloc(map->capacity, sizeof(HashNode*));  /* 新建两倍大小的桶数组（初始化为0） */
+    map->capacity = new_cap;
+    map->buckets = new_buckets;
     /* 遍历旧桶数组中的每个节点，重新计算哈希并插入新桶 */
     for (int i = 0; i < old_cap; i++) {
         HashNode *cur = old_buckets[i];       /* 当前桶的链表头 */
@@ -57,8 +60,10 @@ static void rehash(HashMap *map) {
 /* 创建哈希表：初始化桶数组，最小容量为 64 */
 HashMap* hashmap_create(int capacity) {
     HashMap *m = malloc(sizeof(HashMap));                  /* 分配表结构体 */
+    if (!m) return NULL;
     m->capacity = capacity > 0 ? capacity : 64;            /* 确保容量至少为 1，默认 64 */
     m->buckets = calloc(m->capacity, sizeof(HashNode*));   /* calloc 确保桶指针初始化为 NULL */
+    if (!m->buckets) { free(m); return NULL; }
     m->size = 0;                                           /* 初始记录数为 0 */
     return m;
 }
@@ -123,70 +128,53 @@ HashNode* hashmap_find_by_id(HashMap *map, const char *sid, const char *cid) {
     return NULL;                                             /* 未找到 */
 }
 
-/* 按姓名查找：因无法哈希定位，需遍历全部桶和节点 */
-int hashmap_find_by_name(HashMap *map, const char *name, int fuzzy,
-                         CourseRecord ***out, int *out_count) {
+/* 按字段遍历查找通用辅助：field 0=姓名, 1=课程名称, 2=学院 */
+static int hashmap_find_by_field(HashMap *map, const char *pattern, int field,
+                                 int fuzzy, CourseRecord ***out, int *out_count) {
     *out_count = 0;
-    int cap = map->size > 0 ? map->size : 16;                /* 初始容量 */
-    *out = malloc(cap * sizeof(CourseRecord*));              /* 分配结果数组 */
-    for (int i = 0; i < map->capacity; i++) {                /* 遍历每个桶 */
+    *out = NULL;
+    if (!map || map->size == 0) return 0;
+    int cap = 16;
+    *out = malloc(cap * sizeof(CourseRecord*));
+    if (!*out) return 0;
+    for (int i = 0; i < map->capacity; i++) {
         HashNode *cur = map->buckets[i];
-        while (cur) {                                        /* 遍历桶内链表 */
-            if (match(cur->data.name, name, fuzzy)) {        /* 姓名匹配 */
-                if (*out_count >= cap) {                     /* 数组不够大则扩容 */
-                    cap *= 2;
-                    *out = realloc(*out, cap * sizeof(CourseRecord*));
+        while (cur) {
+            const char *target = (field == 0) ? cur->data.name :
+                                 (field == 1) ? cur->data.course_name :
+                                                cur->data.college;
+            if (match(target, pattern, fuzzy)) {
+                if (*out_count >= cap) {
+                    int next_cap = cap * 2;
+                    CourseRecord **tmp = realloc(*out, next_cap * sizeof(CourseRecord*));
+                    if (!tmp) return *out_count;
+                    *out = tmp;
+                    cap = next_cap;
                 }
-                (*out)[(*out_count)++] = &cur->data;         /* 保存记录指针 */
+                (*out)[(*out_count)++] = &cur->data;
             }
             cur = cur->next;
         }
     }
     return *out_count;
+}
+
+/* 按姓名查找：因无法哈希定位，需遍历全部桶和节点 */
+int hashmap_find_by_name(HashMap *map, const char *name, int fuzzy,
+                         CourseRecord ***out, int *out_count) {
+    return hashmap_find_by_field(map, name, 0, fuzzy, out, out_count);
 }
 
 /* 按课程名称查找：遍历所有桶，逻辑同上 */
 int hashmap_find_by_course(HashMap *map, const char *course, int fuzzy,
                            CourseRecord ***out, int *out_count) {
-    *out_count = 0;
-    int cap = map->size > 0 ? map->size : 16;
-    *out = malloc(cap * sizeof(CourseRecord*));
-    for (int i = 0; i < map->capacity; i++) {
-        HashNode *cur = map->buckets[i];
-        while (cur) {
-            if (match(cur->data.course_name, course, fuzzy)) {  /* 课程名匹配 */
-                if (*out_count >= cap) {
-                    cap *= 2;
-                    *out = realloc(*out, cap * sizeof(CourseRecord*));
-                }
-                (*out)[(*out_count)++] = &cur->data;
-            }
-            cur = cur->next;
-        }
-    }
-    return *out_count;
+    return hashmap_find_by_field(map, course, 1, fuzzy, out, out_count);
 }
 
 /* 按学院精确查找：遍历所有桶 */
 int hashmap_find_by_college(HashMap *map, const char *college,
                             CourseRecord ***out, int *out_count) {
-    *out_count = 0;
-    int cap = map->size > 0 ? map->size : 16;
-    *out = malloc(cap * sizeof(CourseRecord*));
-    for (int i = 0; i < map->capacity; i++) {
-        HashNode *cur = map->buckets[i];
-        while (cur) {
-            if (strcmp(cur->data.college, college) == 0) {    /* 学院精确匹配 */
-                if (*out_count >= cap) {
-                    cap *= 2;
-                    *out = realloc(*out, cap * sizeof(CourseRecord*));
-                }
-                (*out)[(*out_count)++] = &cur->data;
-            }
-            cur = cur->next;
-        }
-    }
-    return *out_count;
+    return hashmap_find_by_field(map, college, 2, 0, out, out_count);
 }
 
 /* 修改成绩：先精确查找再修改 data.score */

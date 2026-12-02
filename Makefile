@@ -45,10 +45,9 @@ extsort-clean:
 model.o: model.c model.h
 	$(CC) $(CFLAGS) -c model.c
 
-# 测试（生成数据 + 运行）
+# 测试（自动运行功能测试并返回退出码）
 test: $(TARGET)
-	@echo "生成测试数据并运行功能测试..."
-	./$(TARGET)
+	./$(TARGET) --test
 
 clean:
-	rm -f $(OBJS) $(TARGET) data.csv
+	rm -f $(OBJS) $(TARGET)

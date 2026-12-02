@@ -69,6 +69,10 @@
 #include <string.h>
 #include <time.h>
 #include <sys/stat.h>           /* mkdir */
+#ifndef _WIN32
+#include <dirent.h>
+#include <unistd.h>
+#endif
 
 /* ── 内部常量 ─────────────────────────────────────────── */
 #define TEMP_DIR        "extsort_tmp"   /* 临时文件目录 */
@@ -162,7 +166,9 @@ static void quicksort_records(CourseRecord *arr, int low, int high, long long *c
 
 static MinHeap* heap_create(int capacity) {
     MinHeap *heap = malloc(sizeof(MinHeap));
-    heap->data = malloc((capacity + 1) * sizeof(HeapNode)); /* data[0] 哨兵位 */
+    if (!heap) return NULL;
+    heap->data = malloc((size_t)(capacity + 1) * sizeof(HeapNode)); /* data[0] 哨兵位 */
+    if (!heap->data) { free(heap); return NULL; }
     heap->size = 0;
     heap->capacity = capacity;
     return heap;
@@ -180,11 +186,12 @@ static int heap_empty(const MinHeap *heap) {
 }
 
 /* 堆上浮 */
-static void heap_sift_up(MinHeap *heap, int idx) {
+static void heap_sift_up(MinHeap *heap, int idx, long long *comparisons) {
     HeapNode tmp = heap->data[idx];
     int parent;
     while (idx > 1) {
         parent = idx / 2;
+        (*comparisons)++;
         if (cmp_student_id(tmp.record.student_id,
                            heap->data[parent].record.student_id) >= 0)
             break;
@@ -219,7 +226,7 @@ static void heap_sift_down(MinHeap *heap, int idx, long long *comparisons) {
 static void heap_push(MinHeap *heap, HeapNode node, long long *comparisons) {
     if (heap->size >= heap->capacity) return;
     heap->data[++heap->size] = node;
-    heap_sift_up(heap, heap->size);
+    heap_sift_up(heap, heap->size, comparisons);
 }
 
 static HeapNode heap_pop(MinHeap *heap, long long *comparisons) {
@@ -278,15 +285,26 @@ static int ensure_temp_dir(void) {
     return 0;
 }
 
-/* 删除临时文件目录及其中的所有文件 */
+/* 删除临时文件目录及其中的所有文件（不调用外部 shell） */
 void cleanup_temp_dir(void) {
-    char cmd[256];
 #ifdef _WIN32
+    char cmd[256];
     snprintf(cmd, sizeof(cmd), "rmdir /s /q %s 2>nul", TEMP_DIR);
+    (void)system(cmd);
 #else
-    snprintf(cmd, sizeof(cmd), "rm -rf %s 2>/dev/null", TEMP_DIR);
+    DIR *dir = opendir(TEMP_DIR);
+    if (!dir) return;
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
+            continue;
+        char path[512];
+        snprintf(path, sizeof(path), "%s/%s", TEMP_DIR, entry->d_name);
+        remove(path);
+    }
+    closedir(dir);
+    rmdir(TEMP_DIR);
 #endif
-    system(cmd);
 }
 
 int generate_initial_runs(const char *input_file, SortStats *stats) {
@@ -322,7 +340,8 @@ int generate_initial_runs(const char *input_file, SortStats *stats) {
         /* 读取最多 MEMORY_LIMIT 条记录 */
         size_t nread = fread(buffer, sizeof(CourseRecord), MEMORY_LIMIT, fin);
         if (nread == 0) break;
-        stats->record_reads += nread;
+        stats->record_reads += (long long)nread;
+        stats->total_records += (int)nread;
 
         /* 在内存中快速排序 */
         quicksort_records(buffer, 0, (int)nread - 1, &stats->comparisons);
@@ -339,7 +358,13 @@ int generate_initial_runs(const char *input_file, SortStats *stats) {
         }
         size_t nwritten = fwrite(buffer, sizeof(CourseRecord), nread, ftmp);
         fclose(ftmp);
-        stats->record_writes += nwritten;
+        if (nwritten != nread) {
+            fprintf(stderr, "错误: 写入临时文件 %s 失败\n", tname);
+            free(buffer);
+            fclose(fin);
+            return -1;
+        }
+        stats->record_writes += (long long)nwritten;
         stats->temp_files_created++;
         run_seq++;
 
@@ -481,8 +506,8 @@ static int merge_phase(int num_runs, const char *output_file, SortStats *stats) 
 
     int current_pass = 1;
     int current_runs = num_runs;        /* 当前段数 */
-    int pass_reads_base  = stats->record_reads;   /* 本轮开始时的读数 */
-    int pass_writes_base = stats->record_writes;  /* 本轮开始时的写数 */
+    long long pass_reads_base  = stats->record_reads;   /* 本轮开始时的读数 */
+    long long pass_writes_base = stats->record_writes;  /* 本轮开始时的写数 */
 
     /* 多轮归并：每轮将 K 段合并为 1 段 */
     while (current_runs > 1) {
@@ -624,7 +649,6 @@ int external_sort(const char *input_file, const char *output_file, SortStats *st
     cleanup_temp_dir();
 
     stats->elapsed_seconds = (double)(clock() - start) / CLOCKS_PER_SEC;
-    stats->total_records = TOTAL_RECORDS;
 
     /* 输出最终统计 */
     print_stats(stats);

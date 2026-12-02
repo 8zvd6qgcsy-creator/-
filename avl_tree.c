@@ -58,26 +58,22 @@ static AVLNode* rotate_left(AVLNode *x) {
  * bf < -1 → 右子树过高 */
 static int get_bf(AVLNode *n) { return height(n->left) - height(n->right); }
 
-/* 平衡操作：检查平衡因子，必要时执行旋转 */
-static AVLNode* balance(AVLNode *node, const char *key) {
-    int bf = get_bf(node);                       /* 计算当前节点的平衡因子 */
-    if (bf > 1) {                                /* 左子树过高 */
-        if (strcmp(key, node->left->key) < 0)    /* 新键 < 左子键 → LL 型 */
-            return rotate_right(node);           /* 一次右旋即可 */
-        else {                                   /* 新键 > 左子键 → LR 型 */
-            node->left = rotate_left(node->left);/* 先左旋左子树 */
-            return rotate_right(node);           /* 再右旋当前节点 */
-        }
+/* 平衡操作：按左右子树平衡因子检查并执行旋转（同时适用于插入与删除） */
+static AVLNode* balance_node(AVLNode *node) {
+    int bf = get_bf(node);                        /* 计算当前节点的平衡因子 */
+    if (bf > 1) {                                 /* 左子树过高 */
+        if (get_bf(node->left) >= 0)              /* LL 型 */
+            return rotate_right(node);            /* 一次右旋即可 */
+        node->left = rotate_left(node->left);     /* LR 型：先左旋左子树 */
+        return rotate_right(node);                /* 再右旋当前节点 */
     }
-    if (bf < -1) {                               /* 右子树过高 */
-        if (strcmp(key, node->right->key) > 0)   /* 新键 > 右子键 → RR 型 */
-            return rotate_left(node);            /* 一次左旋即可 */
-        else {                                   /* 新键 < 右子键 → RL 型 */
-            node->right = rotate_right(node->right); /* 先右旋右子树 */
-            return rotate_left(node);            /* 再左旋当前节点 */
-        }
+    if (bf < -1) {                                /* 右子树过高 */
+        if (get_bf(node->right) <= 0)             /* RR 型 */
+            return rotate_left(node);             /* 一次左旋即可 */
+        node->right = rotate_right(node->right);  /* RL 型：先右旋右子树 */
+        return rotate_left(node);                 /* 再左旋当前节点 */
     }
-    return node;                                 /* 未失衡，直接返回 */
+    return node;                                  /* 未失衡，直接返回 */
 }
 
 /* ---- 递归插入 ---- */
@@ -85,6 +81,7 @@ static AVLNode* insert_node(AVLNode *node, const char *key,
                              const CourseRecord *rec, int *ok) {
     if (!node) {                                 /* 到达空位置，创建新节点 */
         AVLNode *n = malloc(sizeof(AVLNode));    /* 分配节点内存 */
+        if (!n) { *ok = 0; return NULL; }
         n->data = *rec;                          /* 拷贝记录数据 */
         strcpy(n->key, key);                     /* 拷贝键 */
         n->left = n->right = NULL;               /* 叶子节点无子节点 */
@@ -100,7 +97,7 @@ static AVLNode* insert_node(AVLNode *node, const char *key,
     else { *ok = 0; return node; }               /* 键相等 → 重复，不插入 */
 
     update_height(node);                         /* 回溯时更新节点高度 */
-    return balance(node, key);                   /* 回溯时检查并恢复平衡 */
+    return balance_node(node);                   /* 回溯时检查并恢复平衡 */
 }
 
 /* ---- 递归删除 ---- */
@@ -124,13 +121,11 @@ static AVLNode* delete_node(AVLNode *node, const char *key, int *ok) {
         while (succ->left) succ = succ->left;    /* 找到最左（最小）节点 */
         node->data = succ->data;                 /* 拷贝后继节点的数据 */
         strcpy(node->key, succ->key);            /* 拷贝后继节点的键 */
-        node->right = delete_node(node->right, succ->key, ok);  /* 递归删除后继节点 */
+        int dummy_ok = 0;
+        node->right = delete_node(node->right, succ->key, &dummy_ok);  /* 递归删除后继节点 */
     }
-    if (!node) return NULL;                      /* 节点被删除，返回 NULL */
     update_height(node);                         /* 更新高度 */
-    /* 使用左子键（如果有）或传入的 key 做平衡定向 */
-    const char *bk = (node->left) ? node->left->key : key;
-    return balance(node, bk);                    /* 回溯恢复平衡 */
+    return balance_node(node);                   /* 按子树平衡因子恢复平衡 */
 }
 
 /* ---- 遍历辅助函数 ---- */
@@ -140,8 +135,11 @@ static void inorder_collect(AVLNode *node, CourseRecord ***out, int *idx, int *c
     if (!node) return;                                /* 空节点返回 */
     inorder_collect(node->left, out, idx, cap);       /* 先遍历左子树 */
     if (*idx >= *cap) {                               /* 数组已满则扩容 */
-        *cap *= 2;
-        *out = realloc(*out, *cap * sizeof(CourseRecord*));
+        int next_cap = (*cap > 0) ? (*cap * 2) : 16;
+        CourseRecord **tmp = realloc(*out, next_cap * sizeof(CourseRecord*));
+        if (!tmp) return;
+        *out = tmp;
+        *cap = next_cap;
     }
     (*out)[(*idx)++] = &node->data;                   /* 收集当前节点 */
     inorder_collect(node->right, out, idx, cap);      /* 再遍历右子树 */
@@ -161,8 +159,11 @@ static void inorder_search(AVLNode *node, const char *pattern, int field,
                       : (strcmp(target, pattern) == 0);         /* 精确匹配 */
     if (match) {                                               /* 匹配成功 */
         if (*count >= *cap) {                                  /* 数组不够则扩容 */
-            *cap *= 2;
-            *out = realloc(*out, *cap * sizeof(CourseRecord*));
+            int next_cap = (*cap > 0) ? (*cap * 2) : 16;
+            CourseRecord **tmp = realloc(*out, next_cap * sizeof(CourseRecord*));
+            if (!tmp) return;
+            *out = tmp;
+            *cap = next_cap;
         }
         (*out)[(*count)++] = &node->data;                      /* 保存记录指针 */
     }
@@ -174,6 +175,7 @@ static void inorder_search(AVLNode *node, const char *pattern, int field,
 /* 创建空 AVL 树 */
 AVLTree* avl_create(void) {
     AVLTree *t = malloc(sizeof(AVLTree));  /* 分配树结构体 */
+    if (!t) return NULL;
     t->root = NULL;                         /* 根节点为空 */
     t->size = 0;                            /* 大小为 0 */
     return t;
@@ -212,34 +214,34 @@ AVLNode* avl_find_by_id(AVLTree *tree, const char *sid, const char *cid) {
     return NULL;                              /* 未找到 */
 }
 
+static int avl_find_by_field(AVLTree *tree, const char *pattern, int field,
+                             int fuzzy, CourseRecord ***out, int *out_count) {
+    *out_count = 0;
+    *out = NULL;
+    if (!tree || tree->size == 0) return 0;
+    int cap = 16;
+    *out = malloc(cap * sizeof(CourseRecord*));
+    if (!*out) return 0;
+    inorder_search(tree->root, pattern, field, fuzzy, out, out_count, &cap);
+    return *out_count;
+}
+
 /* 按姓名查找：中序遍历整棵树匹配 */
 int avl_find_by_name(AVLTree *tree, const char *name, int fuzzy,
                      CourseRecord ***out, int *out_count) {
-    *out_count = 0;
-    int cap = tree->size > 0 ? tree->size : 16;    /* 初始容量 */
-    *out = malloc(cap * sizeof(CourseRecord*));     /* 分配结果数组 */
-    inorder_search(tree->root, name, 0, fuzzy, out, out_count, &cap);  /* field=0 姓名 */
-    return *out_count;
+    return avl_find_by_field(tree, name, 0, fuzzy, out, out_count);
 }
 
 /* 按课程名称查找：中序遍历匹配 */
 int avl_find_by_course(AVLTree *tree, const char *course, int fuzzy,
                        CourseRecord ***out, int *out_count) {
-    *out_count = 0;
-    int cap = tree->size > 0 ? tree->size : 16;
-    *out = malloc(cap * sizeof(CourseRecord*));
-    inorder_search(tree->root, course, 1, fuzzy, out, out_count, &cap);  /* field=1 课程名 */
-    return *out_count;
+    return avl_find_by_field(tree, course, 1, fuzzy, out, out_count);
 }
 
 /* 按学院查找：中序遍历匹配 */
 int avl_find_by_college(AVLTree *tree, const char *college,
                         CourseRecord ***out, int *out_count) {
-    *out_count = 0;
-    int cap = tree->size > 0 ? tree->size : 16;
-    *out = malloc(cap * sizeof(CourseRecord*));
-    inorder_search(tree->root, college, 2, 0, out, out_count, &cap);  /* field=2 学院，精确匹配 */
-    return *out_count;
+    return avl_find_by_field(tree, college, 2, 0, out, out_count);
 }
 
 /* 修改成绩 */

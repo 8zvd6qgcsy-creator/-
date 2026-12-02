@@ -12,35 +12,37 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* ── 默认文件名 ───────────────────────────────────────── */
 #define DATA_FILE       "data_100k.bin"
 #define SORTED_FILE     "sorted_100k.bin"
 #define CSV_FILE        "sorted_100k.csv"
 
+/* 清除输入缓冲区 */
+static void clear_input(void) {
+    int c;
+    while ((c = getchar()) != '\n' && c != EOF);
+}
+
 /* ── 安全读取整数输入 ─────────────────────────────────── */
 
 static int read_int(const char *prompt, int min_val, int max_val) {
-    int value;
+    int value = 0;
     while (1) {
         printf("%s", prompt);
-        if (scanf("%d", &value) == 1) {
+        int rc = scanf("%d", &value);
+        if (rc == EOF) return min_val - 1;
+        clear_input();
+        if (rc == 1) {
             if (value >= min_val && value <= max_val) {
                 return value;
             }
             printf("  [!] 请输入 %d ~ %d 之间的整数\n", min_val, max_val);
         } else {
             printf("  [!] 输入格式错误，请输入整数\n");
-            /* 清除错误输入 */
-            while (getchar() != '\n');
         }
     }
-}
-
-/* 清除输入缓冲区 */
-static void clear_input(void) {
-    int c;
-    while ((c = getchar()) != '\n' && c != EOF);
 }
 
 /* 按任意键继续 */
@@ -87,16 +89,16 @@ static int file_exists(const char *path) {
 
 int main(void) {
     int choice;
+    srand((unsigned)time(NULL));
 
     while (1) {
         print_header();
         print_menu();
 
-        if (scanf("%d", &choice) != 1) {
-            clear_input();
-            continue;
-        }
+        int rc = scanf("%d", &choice);
+        if (rc == EOF) return 0;
         clear_input();
+        if (rc != 1) continue;
 
         switch (choice) {
         case 1: {   /* 生成数据 */
@@ -287,8 +289,8 @@ int main(void) {
                 /* 临时修改K_WAY逻辑 */
                 int num_runs = runs;
                 int pass = 1;
-                int cur_reads = stats.record_reads;
-                int cur_writes = stats.record_writes;
+                long long cur_reads = stats.record_reads;
+                long long cur_writes = stats.record_writes;
 
                 while (num_runs > 1) {
                     int groups = (num_runs + kw - 1) / kw;

@@ -5,112 +5,104 @@
 
 #include "persistence.h"
 #include <stdio.h>      /* fopen, fgets, fprintf, fclose, printf */
-#include <stdlib.h>     /* free */
-#include <string.h>     /* strncpy, strlen, memset, strtok_r, atof, atoi */
+#include <stdlib.h>     /* free, strtof, strtol */
+#include <string.h>     /* strncpy, strlen, memset, strcmp, strncmp, strchr */
+
+/* 纯 C99 CSV 字段分割：按逗号拆出最多 max_fields 个字段（保留空字段，剥离行尾 \r\n） */
+static int split_csv_line(char *line, char **fields, int max_fields) {
+    size_t len = strlen(line);
+    while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
+        line[--len] = '\0';
+    if (len == 0) return 0;
+
+    int count = 0;
+    char *cur = line;
+    while (count < max_fields) {
+        fields[count++] = cur;
+        char *comma = strchr(cur, ',');
+        if (!comma) break;
+        *comma = '\0';
+        cur = comma + 1;
+    }
+    return count;
+}
+
+static void copy_field(char *dst, size_t max_len, const char *src) {
+    strncpy(dst, src, max_len);
+    dst[max_len] = '\0';
+}
 
 /* 从 CSV 文件加载记录到 CourseDB
- * 逐行解析 CSV，使用 strtok_r 按逗号分割字段
- * 自动跳过表头行（如果第一行不以数字开头） */
+ * 逐行解析 CSV，使用纯 C99 逗号切分，自动识别并跳过表头行 */
 int load_from_csv(const char *filename, CourseDB *db) {
     FILE *fp = fopen(filename, "r");                  /* 以只读方式打开文件 */
-    if (!fp) { printf("[错误] 无法打开文件: %s\n", filename); return -1; }  /* 打开失败 */
-    int count = 0;                                     /* 加载计数 */
-    char line[512];                                    /* 行缓冲区（足够容纳一条 CSV 行） */
+    if (!fp) { printf("[错误] 无法打开文件: %s\n", filename); return -1; }
+    int count = 0;
+    char line[1024];
+    int first_line = 1;
 
-    /* 检查第一行是否为表头 */
-    if (fgets(line, sizeof(line), fp)) {               /* 读取第一行 */
-        /* 如果第一个字符不是数字，则当作表头跳过 */
-        if (line[0] < '0' || line[0] > '9')
-            ; /* 是表头，跳过不做任何处理 */
-        else
-            goto parse; /* 不是表头，直接作为数据解析 */
-    }
-    { /* 作用域块：使 goto parse: 合法（跳过变量声明） */
-        CourseRecord r;                                /* 临时的记录变量 */
-    while (fgets(line, sizeof(line), fp)) {            /* 逐行读取 */
-parse:
-        memset(&r, 0, sizeof(r));                      /* 将记录清零 */
-        char *token;                                   /* 当前字段指针 */
-        char *saveptr;                                 /* strtok_r 的内部状态指针 */
+    while (fgets(line, sizeof(line), fp)) {
+        char *fields[9];
+        int nf = split_csv_line(line, fields, 9);
+        if (nf == 0) continue;
+        if (first_line) {
+            first_line = 0;
+            /* 跳过已知表头行（含 BOM 或中文/英文列名） */
+            const char *f0 = fields[0];
+            if (strncmp(f0, "\xEF\xBB\xBF", 3) == 0) f0 += 3;
+            if (strcmp(f0, "学号") == 0 || strcmp(f0, "student_id") == 0)
+                continue;
+        }
+        if (nf < 9) continue;
 
-        /* 用逗号和换行符作为分隔符，逐字段解析 */
-        token = strtok_r(line, ",\n", &saveptr);       /* 解析第1个字段：学号 */
-        if (!token) continue;                          /* 空行则跳过 */
-        strncpy(r.student_id, token, 12); r.student_id[12] = '\0';  /* 拷贝学号，确保截断 */
+        CourseRecord r;
+        memset(&r, 0, sizeof(r));
+        copy_field(r.student_id, 12, fields[0]);
+        copy_field(r.name, 31, fields[1]);
+        copy_field(r.college, 63, fields[2]);
+        copy_field(r.course_id, 8, fields[3]);
+        copy_field(r.course_name, 63, fields[4]);
+        r.credit = (float)atof(fields[5]);
+        copy_field(r.semester, 7, fields[6]);
+        copy_field(r.enroll_date, 10, fields[7]);
+        r.score = atoi(fields[8]);
 
-        token = strtok_r(NULL, ",\n", &saveptr);       /* 解析第2个字段：姓名 */
-        if (!token) continue;
-        strncpy(r.name, token, 31); r.name[31] = '\0'; /* 拷贝姓名 */
-
-        token = strtok_r(NULL, ",\n", &saveptr);       /* 解析第3个字段：学院 */
-        if (!token) continue;
-        strncpy(r.college, token, 63); r.college[63] = '\0';  /* 拷贝学院 */
-
-        token = strtok_r(NULL, ",\n", &saveptr);       /* 解析第4个字段：课程编号 */
-        if (!token) continue;
-        strncpy(r.course_id, token, 8); r.course_id[8] = '\0';  /* 拷贝课程编号 */
-
-        token = strtok_r(NULL, ",\n", &saveptr);       /* 解析第5个字段：课程名称 */
-        if (!token) continue;
-        strncpy(r.course_name, token, 63); r.course_name[63] = '\0';  /* 拷贝课程名称 */
-
-        token = strtok_r(NULL, ",\n", &saveptr);       /* 解析第6个字段：学分 */
-        if (!token) continue;
-        r.credit = atof(token);                        /* 字符串转浮点数 */
-
-        token = strtok_r(NULL, ",\n", &saveptr);       /* 解析第7个字段：学期 */
-        if (!token) continue;
-        strncpy(r.semester, token, 7); r.semester[7] = '\0';  /* 拷贝学期 */
-
-        token = strtok_r(NULL, ",\n", &saveptr);       /* 解析第8个字段：选课日期 */
-        if (!token) continue;
-        strncpy(r.enroll_date, token, 10); r.enroll_date[10] = '\0';  /* 拷贝日期 */
-
-        token = strtok_r(NULL, ",\n", &saveptr);       /* 解析第9个字段：成绩 */
-        if (!token) continue;
-        r.score = atoi(token);                         /* 字符串转整数 */
-
-        /* 数据有效性校验：成绩 0~100 且学号非空 */
-        if (r.score >= 0 && r.score <= 100 && r.student_id[0]) {
-            db->insert(db->db, &r);                    /* 插入到数据库 */
-            count++;
+        /* 数据有效性校验：成绩 0~100 且学号、课程编号非空 */
+        if (r.score >= 0 && r.score <= 100 && r.student_id[0] && r.course_id[0]) {
+            if (db->insert(db->db, &r)) count++;
         }
     }
-    } /* end scope block */
-    fclose(fp);                                        /* 关闭文件 */
+    fclose(fp);
     printf("[OK] 从 %s 加载了 %d 条记录\n", filename, count);
-    return count;                                      /* 返回成功加载数量 */
+    return count;
 }
 
 /* 将 CourseDB 中的全部记录保存为 CSV 文件 */
 int save_to_csv(const char *filename, CourseDB *db) {
-    FILE *fp = fopen(filename, "w");                   /* 以写入方式打开文件 */
-    if (!fp) { printf("[错误] 无法写入文件: %s\n", filename); return -1; }  /* 打开失败 */
+    FILE *fp = fopen(filename, "w");
+    if (!fp) { printf("[错误] 无法写入文件: %s\n", filename); return -1; }
 
-    /* 写入 CSV 表头 */
     fprintf(fp, "学号,姓名,学院,课程编号,课程名称,学分,学期,选课日期,成绩\n");
 
-    /* 遍历数据库获取所有记录 */
     CourseRecord **all = NULL;
     int count = 0;
-    db->traverse(db->db, &all, &count);                /* 获取所有记录指针 */
+    db->traverse(db->db, &all, &count);
 
-    /* 逐条写入 CSV */
     for (int i = 0; i < count; i++) {
         CourseRecord *r = all[i];
         fprintf(fp, "%s,%s,%s,%s,%s,%.1f,%s,%s,%d\n",
-                r->student_id,    /* 学号 */
-                r->name,          /* 姓名 */
-                r->college,       /* 学院 */
-                r->course_id,     /* 课程编号 */
-                r->course_name,   /* 课程名称 */
-                r->credit,        /* 学分（保留1位小数） */
-                r->semester,      /* 学期 */
-                r->enroll_date,   /* 选课日期 */
-                r->score);        /* 成绩 */
+                r->student_id,
+                r->name,
+                r->college,
+                r->course_id,
+                r->course_name,
+                r->credit,
+                r->semester,
+                r->enroll_date,
+                r->score);
     }
-    free(all);                                         /* 释放遍历结果数组 */
-    fclose(fp);                                        /* 关闭文件 */
+    free(all);
+    fclose(fp);
     printf("[OK] 已保存 %d 条记录到 %s\n", count, filename);
-    return count;                                      /* 返回保存数量 */
+    return count;
 }
