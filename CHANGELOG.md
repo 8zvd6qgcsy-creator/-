@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 新增
+
+- **GitHub Actions CI**：新增 `.github/workflows/ci.yml`，在 `ubuntu-latest` 与 `macos-latest` 上自动执行 `make all`、`make extsort` 与 `make test`。
+
 ### 修复
 
 - **AVL 删除重平衡空指针与树损坏**：将 `delete_node()` 改为基于左右子树平衡因子的 `balance_node()`，消除删除后强制 LR/RL 旋转导致的空指针解引用和树结构破坏。
@@ -20,3 +24,7 @@
 ### 测试
 
 - 扩展 `test.c` 为 18 项非交互自动化用例，覆盖链表/AVL/哈希表三端 CRUD 一致性、AVL 连续删除 100 节点不变量验证、`list_sort` 同分排序、`SortKey.priority`、CSV 持久化、万级学号生成与过期删除；新增 `./course_system --test` 入口，接入 `make test`。
+
+### 文档
+
+- 完善 `README.md`：补充 CI 状态徽章、核心功能介绍、完整目录结构以及测试/清理命令。
