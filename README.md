@@ -43,3 +43,35 @@ make extsort && ./extsort
 - 语言：C99
 - 编译器：GCC / MinGW-w64
 - 无第三方依赖，所有数据结构自主实现
+
+## 运行示例
+
+在仓库根目录执行（需要 GCC / MinGW-w64 与 Make）：
+
+```bash
+# 构建并运行主程序（任务 1-6），按终端菜单提示操作
+make
+./course_system
+
+# 构建并运行外部排序程序（附加任务 2）
+make extsort
+./extsort
+```
+
+## 测试方法
+
+Makefile 提供了 `test` 目标，它会先构建主程序，再以 `--test` 参数运行内置测试模块（`test.h/c`）：
+
+```bash
+make test
+```
+
+也可以在构建后直接运行：
+
+```bash
+./course_system --test
+```
+
+## License
+
+MIT，见 [LICENSE](LICENSE)。
